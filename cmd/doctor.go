@@ -119,16 +119,14 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// mcpTools lists every tool that ships an `<tool> mcp` subcommand — every
-// entry in `tools` (missionctl itself has no MCP server and isn't in that
-// list) — derived directly instead of kept as a second hand-written copy
-// that could drift out of sync with it.
+// mcpTools lists every binary with an `mcp` subcommand: all of `tools` plus
+// missionctl itself, derived so the two lists cannot drift apart.
 var mcpTools = func() []string {
-	names := make([]string, len(tools))
-	for i, t := range tools {
-		names[i] = t.name
+	names := make([]string, 0, len(tools)+1)
+	for _, t := range tools {
+		names = append(names, t.name)
 	}
-	return names
+	return append(names, "missionctl")
 }()
 
 func checkMCPConfig(checkMark, crossMark string, nameStyle, pathStyle lipgloss.Style) {

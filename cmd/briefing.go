@@ -35,6 +35,7 @@ type briefData struct {
 	Unread  []briefMail
 	Waiting []briefMail
 	Habits  []string // still open today
+	Open    []briefTask
 }
 
 const briefMax = 8
@@ -43,13 +44,16 @@ var briefingCmd = &cobra.Command{
 	Use:   "briefing",
 	Short: "Morning briefing: today's events, due tasks, unread and unanswered mail, open habits",
 	Args:  cobra.NoArgs,
-	RunE: func(_ *cobra.Command, _ []string) error {
-		printBriefing(cliOut, gatherBriefing(), time.Now())
-		return nil
-	},
+	RunE:  runBriefing,
 }
 
-func init() { rootCmd.AddCommand(briefingCmd) }
+func init() {
+	f := briefingCmd.Flags()
+	f.StringVar(&briefOut, "out", "", "Write the briefing to this Markdown file (e.g. in an Obsidian vault)")
+	f.BoolVar(&briefNotify, "notify", false, "Post a macOS banner with the counts")
+	f.StringVar(&briefInstall, "install", "", "Write a LaunchAgent that runs this daily at HH:MM with --notify (and --out, if given)")
+	rootCmd.AddCommand(briefingCmd)
+}
 
 func gatherBriefing() briefData {
 	var d briefData
@@ -64,6 +68,12 @@ func gatherBriefing() briefData {
 	}
 	if runToolJSON("taskctl", []string{"today", "--json"}, &ts) {
 		d.Tasks = append([]briefTask{}, ts.Data...)
+	}
+	var open struct {
+		Data []briefTask `json:"data"`
+	}
+	if runToolJSON("taskctl", []string{"list", "--json"}, &open) {
+		d.Open = open.Data
 	}
 	var unread, waiting []briefMail
 	if runToolJSON("mailctl", []string{"inbox", "--unread", "--count", "50", "--json"}, &unread) {
@@ -128,6 +138,9 @@ func printBriefing(w io.Writer, d briefData, now time.Time) {
 			mark = t.DueDate.Local().Format("02.01. ")
 		}
 		tasks = append(tasks, fmt.Sprintf("%s %s [%s]", mark, t.Title, t.List))
+	}
+	if dl := deadlines(d.Open, now); len(dl) > 0 {
+		section("Deadlines in the next 14 days", true, dl)
 	}
 	section("Events today", d.Events != nil, events)
 	section("Tasks due or overdue", d.Tasks != nil, tasks)

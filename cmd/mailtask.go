@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,13 +19,15 @@ var (
 	mtList, mtDue, mtCal string
 	mtPick               int
 	mtDraft, mtDry       bool
+	mtOpen, mtHold       bool
+	mtAccount            string
 )
 
 var mailtaskCmd = &cobra.Command{
 	Use:   "mailtask <search>",
 	Short: "Turn an email into a reply task, with a calendar check for the dates it mentions",
 	Example: `  missionctl mailtask "Raummiete" --dry-run
-  missionctl mailtask "Raummiete 09.01" --cal Veranstaltungen --draft`,
+  missionctl mailtask "Raummiete" --open --cal Veranstaltungen --draft --dry-run`,
 	Args: cobra.ExactArgs(1),
 	RunE: runMailtask,
 }
@@ -37,6 +40,9 @@ func init() {
 	f.IntVar(&mtPick, "pick", 1, "Which search hit to use (1 = newest)")
 	f.BoolVar(&mtDraft, "draft", false, "Also save a reply draft (never sends)")
 	f.BoolVar(&mtDry, "dry-run", false, "Show what would be created")
+	f.BoolVar(&mtOpen, "open", false, "All unanswered mails whose subject matches, not just one")
+	f.BoolVar(&mtHold, "hold", false, "Enter a '❓ ANFRAGE' all-day event for each free date (needs --cal)")
+	f.StringVar(&mtAccount, "account", "", "Mail account for the reply draft")
 	rootCmd.AddCommand(mailtaskCmd)
 }
 
@@ -88,46 +94,111 @@ func replyBody(name string, dates []time.Time, busy map[time.Time][]string) stri
 	return b.String()
 }
 
-func runMailtask(_ *cobra.Command, args []string) error {
-	var hits []struct {
-		briefMail
-		Body string `json:"body"`
-	}
-	if !runToolJSON("mailctl", []string{"search", args[0], "--count", "10", "--json"}, &hits) || len(hits) == 0 {
-		return fmt.Errorf("no mail found for %q", args[0])
-	}
-	if mtPick < 1 || mtPick > len(hits) {
-		return fmt.Errorf("--pick must be between 1 and %d", len(hits))
-	}
-	m := hits[mtPick-1]
-	for i, h := range hits {
-		mark := " "
-		if i == mtPick-1 {
-			mark = "▶"
-		}
-		fmt.Fprintf(cliOut, "%s %d. %s  %s — %s\n", mark, i+1, h.Date.Format("02.01."), h.From, h.Subject)
-	}
+type mailHit struct {
+	briefMail
+	Body string `json:"body"`
+}
 
-	// search results carry no body; the inbox cache does
-	body := m.Body
-	if body == "" {
-		var inbox []struct {
-			Subject string `json:"subject"`
-			Body    string `json:"body"`
-		}
-		if runToolJSON("mailctl", []string{"inbox", "--count", "500", "--json"}, &inbox) {
-			for _, x := range inbox {
-				if x.Subject == m.Subject {
-					body = x.Body
-					break
-				}
+// replyTemplate returns the first ~/.config/missionctl/templates/<word>.md whose
+// name occurs in the subject, e.g. raummiete.md.
+func replyTemplate(subject string) string {
+	files, _ := filepath.Glob(expandHome("~/.config/missionctl/templates/*.md"))
+	for _, f := range files {
+		word := strings.ToLower(strings.TrimSuffix(filepath.Base(f), ".md"))
+		if strings.Contains(strings.ToLower(subject), word) {
+			if b, err := os.ReadFile(f); err == nil {
+				return string(b)
 			}
 		}
 	}
+	return ""
+}
+
+func fillTemplate(tpl, name string, dates []time.Time, busy map[time.Time][]string) string {
+	var lines []string
+	for _, d := range dates {
+		state := "ist bei uns derzeit noch frei."
+		if len(busy[d]) > 0 {
+			state = "ist leider schon vergeben."
+		}
+		lines = append(lines, "Der "+d.Format("02.01.2006")+" "+state)
+	}
+	if name == "" {
+		name = "zusammen"
+	}
+	return strings.NewReplacer("{name}", name, "{termine}", strings.Join(lines, "\n")).Replace(tpl)
+}
+
+func runMailtask(_ *cobra.Command, args []string) error {
+	if mtHold && mtCal == "" {
+		return fmt.Errorf("--hold needs --cal")
+	}
+	var existing struct {
+		Data []briefTask `json:"data"`
+	}
+	if !runToolJSON("taskctl", []string{"list", "--json"}, &existing) {
+		return fmt.Errorf("taskctl list failed")
+	}
+	have := map[string]bool{}
+	for _, t := range existing.Data {
+		have[t.Title] = true
+	}
+
+	var hits []mailHit
+	if mtOpen {
+		var waiting []mailHit
+		if !runToolJSON("mailctl", []string{"pending", "--days", "0", "--json"}, &waiting) {
+			return fmt.Errorf("mailctl pending failed")
+		}
+		q := strings.ToLower(args[0])
+		for _, w := range waiting {
+			if strings.Contains(strings.ToLower(w.Subject), q) {
+				hits = append(hits, w)
+			}
+		}
+		if len(hits) == 0 {
+			fmt.Fprintf(cliOut, "No unanswered mail matches %q.\n", args[0])
+			return nil
+		}
+	} else {
+		if !runToolJSON("mailctl", []string{"search", args[0], "--count", "10", "--json"}, &hits) || len(hits) == 0 {
+			return fmt.Errorf("no mail found for %q", args[0])
+		}
+		if mtPick < 1 || mtPick > len(hits) {
+			return fmt.Errorf("--pick must be between 1 and %d", len(hits))
+		}
+		for i, h := range hits {
+			mark := " "
+			if i == mtPick-1 {
+				mark = "▶"
+			}
+			fmt.Fprintf(cliOut, "%s %d. %s  %s — %s\n", mark, i+1, h.Date.Format("02.01."), h.From, h.Subject)
+		}
+		hits = hits[mtPick-1 : mtPick]
+	}
+
+	// search/pending carry a preview; the inbox cache has full bodies
+	var inbox []mailHit
+	runToolJSON("mailctl", []string{"inbox", "--count", "500", "--json"}, &inbox)
+	for _, m := range hits {
+		for _, x := range inbox {
+			if x.Subject == m.Subject && x.From == m.From && len(x.Body) > len(m.Body) {
+				m.Body = x.Body
+				break
+			}
+		}
+		if err := handleMail(m, have); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func handleMail(m mailHit, have map[string]bool) error {
+	body := m.Body
 	if len(body) > 2000 { // later parts are signatures and quoted history
 		body = body[:2000]
 	}
-
 	now := time.Now()
 	dates := mentionedDates(m.Subject+"\n"+body, now)
 	busy := map[time.Time][]string{}
@@ -161,35 +232,66 @@ func runMailtask(_ *cobra.Command, args []string) error {
 		addr = &mail.Address{Address: strings.Trim(m.From, "<> ")}
 	}
 	name, _, _ := strings.Cut(addr.Name, " ")
-	if mtDue == "" {
-		mtDue = now.AddDate(0, 0, 2).Format("2006-01-02")
+	who := addr.Name
+	if who == "" {
+		who = addr.Address
 	}
-	title := "Antworten: " + m.Subject
-	if addr.Name != "" {
-		title += " (" + addr.Name + ")"
+	due := mtDue
+	if due == "" {
+		due = now.AddDate(0, 0, 2).Format("2006-01-02")
 	}
-	fmt.Fprintf(cliOut, "\nTask: %s\nDue:  %s\n%s\n", title, mtDue, strings.Join(notes, "\n"))
+	title := "Antworten: " + m.Subject + " (" + who + ")"
+	fmt.Fprintf(cliOut, "\nTask: %s\nDue:  %s\n%s\n", title, due, strings.Join(notes, "\n"))
+	if have[title] {
+		fmt.Fprintln(cliOut, "– task exists already, skipped")
+		return nil
+	}
 	if mtDry {
 		return nil
 	}
 
-	taskArgs := []string{"add", title, "--due", mtDue, "--notes", strings.Join(notes, "\n")}
+	taskArgs := []string{"add", title, "--due", due, "--notes", strings.Join(notes, "\n")}
 	if mtList != "" {
 		taskArgs = append(taskArgs, "--list", mtList)
 	}
 	if out, err := exec.Command("taskctl", taskArgs...).CombinedOutput(); err != nil {
 		return fmt.Errorf("taskctl: %s", firstLine(string(out)))
 	}
+	have[title] = true
 	fmt.Fprintln(cliOut, "✓ task created")
+
+	if mtHold {
+		for _, d := range dates {
+			if len(busy[d]) > 0 {
+				continue
+			}
+			// "--" keeps a title that starts with a dash from being read as a flag
+			out, err := exec.Command("calctl", "add", "--date", d.Format("2006-01-02"), "--all-day", "--cal", mtCal,
+				"--", "❓ ANFRAGE "+who+" – "+m.Subject).CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("calctl add: %s", firstLine(string(out)))
+			}
+			fmt.Fprintln(cliOut, "✓ held", d.Format("02.01.2006"), "in", mtCal)
+		}
+	}
 
 	if !mtDraft {
 		return nil
 	}
 	if !strings.Contains(addr.Address, "@") || strings.ContainsAny(addr.Address, "\"\n,[] ") {
-		return fmt.Errorf("no usable sender address in %q, draft skipped", m.From)
+		fmt.Fprintf(cliOut, "– no usable sender address in %q, draft skipped\n", m.From)
+		return nil
+	}
+	text := replyBody(name, dates, busy)
+	if tpl := replyTemplate(m.Subject); tpl != "" {
+		text = fillTemplate(tpl, name, dates, busy)
+	}
+	account := ""
+	if mtAccount != "" {
+		account = fmt.Sprintf("account: %q\n", mtAccount)
 	}
 	// %q yields valid YAML double-quoted scalars; subject and sender are untrusted.
-	md := fmt.Sprintf("---\nto: [%q]\nsubject: %q\n---\n%s", addr.Address, "Re: "+m.Subject, replyBody(name, dates, busy))
+	md := fmt.Sprintf("---\nto: [%q]\nsubject: %q\n%s---\n%s", addr.Address, "Re: "+m.Subject, account, text)
 	tmp, err := os.CreateTemp("", "mailtask-*.md")
 	if err != nil {
 		return err

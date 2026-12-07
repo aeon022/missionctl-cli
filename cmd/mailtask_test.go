@@ -25,3 +25,29 @@ func TestReplyBodyDoesNotLeakEventTitles(t *testing.T) {
 		t.Fatalf("body: %s", b)
 	}
 }
+
+func TestDeadlinesAndTemplate(t *testing.T) {
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local)
+	due := time.Date(2026, 12, 3, 0, 0, 0, 0, time.Local)
+	later := time.Date(2027, 3, 1, 0, 0, 0, 0, time.Local)
+	got := deadlines([]briefTask{
+		{Title: "Licht ins Dunkel einreichen (Frist 31.12.)", DueDate: &due},
+		{Title: "Abgabe Arbeit", DueDate: &later},
+		{Title: "Milch kaufen (Frist egal)"},
+	}, now)
+	if len(got) != 1 || !strings.Contains(got[0], "11 days") {
+		t.Fatalf("got %v", got)
+	}
+	d := time.Date(2027, 1, 9, 0, 0, 0, 0, time.Local)
+	out := fillTemplate("Hallo {name}\n{termine}", "Mia", []time.Time{d}, nil)
+	if out != "Hallo Mia\nDer 09.01.2027 ist bei uns derzeit noch frei." {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestMailtaskArgs(t *testing.T) {
+	got := strings.Join(mailtaskArgs("--draft", "", false, false, true), " ")
+	if got != "mailtask --dry-run -- --draft" {
+		t.Fatalf("got %q", got)
+	}
+}
