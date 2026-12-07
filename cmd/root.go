@@ -22,6 +22,8 @@ tool, with a keypress to jump straight into any of them).
 Commands:
   doctor   Check which tools are installed and env vars set
   status   Daily briefing from all tool databases
+  briefing Today's events, tasks, mail and habits as lists
+  mailtask Turn an email into a reply task
   init     Interactive setup wizard
   install  Build and install every tool in one go
   update   Pull latest source and rebuild every tool`,
