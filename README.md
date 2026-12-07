@@ -289,7 +289,7 @@ Creates a reply task, checks the dates the mail mentions against the calendar, a
 claude mcp add --scope user missionctl -- missionctl mcp
 ```
 
-Tools: `briefing` (read only) and `mail_to_task` (preview unless `dry_run=false`; no `--hold`).
+Tools: `briefing` (read only) and `mail_to_task` (preview only; creating needs `dry_run=false` and `MISSIONCTL_MCP_ALLOW_WRITE=1` in the server's environment; no `--hold`).
 
 ### `missionctl init`
 

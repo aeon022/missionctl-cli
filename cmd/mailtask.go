@@ -161,7 +161,7 @@ func runMailtask(_ *cobra.Command, args []string) error {
 			return nil
 		}
 	} else {
-		if !runToolJSON("mailctl", []string{"search", args[0], "--count", "10", "--json"}, &hits) || len(hits) == 0 {
+		if !runToolJSON("mailctl", []string{"search", "--count", "10", "--json", "--", args[0]}, &hits) || len(hits) == 0 {
 			return fmt.Errorf("no mail found for %q", args[0])
 		}
 		if mtPick < 1 || mtPick > len(hits) {
@@ -227,11 +227,9 @@ func handleMail(m mailHit, have map[string]bool) error {
 		notes = append(notes, d.Format("02.01.2006")+" — "+state)
 	}
 
-	addr, err := mail.ParseAddress(m.From)
-	if err != nil {
-		addr = &mail.Address{Address: strings.Trim(m.From, "<> ")}
-	}
-	name, _, _ := strings.Cut(addr.Name, " ")
+	addr := parseFrom(m.From)
+	// braces would be run as a template by `mailctl draft`
+	name, _, _ := strings.Cut(strings.NewReplacer("{", "", "}", "").Replace(addr.Name), " ")
 	who := addr.Name
 	if who == "" {
 		who = addr.Address
@@ -308,4 +306,15 @@ func handleMail(m mailHit, have map[string]bool) error {
 	}
 	fmt.Fprintln(cliOut, "✓ reply draft saved — review before sending")
 	return nil
+}
+
+// parseFrom also reads "Last, First (x@y) <x@y>", which net/mail rejects.
+func parseFrom(from string) *mail.Address {
+	if a, err := mail.ParseAddress(from); err == nil {
+		return a
+	}
+	if i := strings.LastIndex(from, "<"); i >= 0 && strings.HasSuffix(from, ">") {
+		return &mail.Address{Name: strings.TrimSpace(from[:i]), Address: from[i+1 : len(from)-1]}
+	}
+	return &mail.Address{Address: strings.TrimSpace(from)}
 }

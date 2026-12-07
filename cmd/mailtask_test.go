@@ -51,3 +51,10 @@ func TestMailtaskArgs(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestParseFrom(t *testing.T) {
+	a := parseFrom("Muster, Erika (e@example.org) <e@example.org>")
+	if a.Address != "e@example.org" {
+		t.Fatalf("%+v", a)
+	}
+}
