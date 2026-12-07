@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -42,22 +43,34 @@ var inquiriesCmd = &cobra.Command{
 		if !runToolJSON("taskctl", []string{"list", "--json"}, &open) {
 			return fmt.Errorf("taskctl list failed")
 		}
-		var waiting []mailHit
-		if !runToolJSON("mailctl", []string{"pending", "--days", "0", "--json"}, &waiting) {
-			return fmt.Errorf("mailctl pending failed")
-		}
-		hits := matching(waiting, inquiryWords())
-		withBodies(hits)
 		now := time.Now()
-		list, err := inquiries(hits, now, busyOn)
-		if err != nil {
-			return err
+		res := map[string]any{"deadlines": append([]deadline{}, upcoming(open.Data, now)...), "inquiries": []inquiry{}}
+		// deadlines must survive a mail failure (apps without Full Disk Access)
+		if list, err := openInquiries(now); err != nil {
+			res["inquiries_error"] = err.Error()
+		} else {
+			res["inquiries"] = list
 		}
-		return json.NewEncoder(cliOut).Encode(map[string]any{
-			"deadlines": append([]deadline{}, upcoming(open.Data, now)...),
-			"inquiries": list,
-		})
+		return json.NewEncoder(cliOut).Encode(res)
 	},
+}
+
+func openInquiries(now time.Time) ([]inquiry, error) {
+	out, err := exec.Command("mailctl", "pending", "--days", "0", "--json").Output()
+	var waiting []mailHit
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return nil, fmt.Errorf("mailctl: %s", firstLine(string(exit.Stderr)))
+		}
+		return nil, fmt.Errorf("mailctl: %w", err)
+	}
+	if err := json.Unmarshal(out, &waiting); err != nil {
+		return nil, fmt.Errorf("mailctl: %s", firstLine(string(out)))
+	}
+	hits := matching(waiting, inquiryWords())
+	withBodies(hits)
+	return inquiries(hits, now, busyOn)
 }
 
 func init() {
