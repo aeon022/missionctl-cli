@@ -22,16 +22,17 @@ var (
 var deadlineWord = regexp.MustCompile(`(?i)frist|deadline|abgabe|einreich`)
 var fristDate = regexp.MustCompile(`(?i)(?:frist|deadline)\D{0,6}(\d{1,2}\.\s?\d{1,2}\.(?:\d{4}|\d{2})?)`)
 
+type deadline struct {
+	Days  int    `json:"days"`
+	Title string `json:"title"`
+}
+
 // deadlines lists open tasks that name a deadline within 14 days. A date after
 // "Frist" in the title wins over the task's own due date, which is often the
 // day to start.
-func deadlines(open []briefTask, now time.Time) []string {
+func upcoming(open []briefTask, now time.Time) []deadline {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	type dl struct {
-		days  int
-		title string
-	}
-	var found []dl
+	var found []deadline
 	for _, t := range open {
 		if !deadlineWord.MatchString(t.Title) {
 			continue
@@ -51,17 +52,21 @@ func deadlines(open []briefTask, now time.Time) []string {
 		}
 		days := int(math.Round(when.Sub(today).Hours() / 24))
 		if days >= 0 && days <= 14 {
-			found = append(found, dl{days, t.Title})
+			found = append(found, deadline{days, t.Title})
 		}
 	}
-	sort.SliceStable(found, func(i, j int) bool { return found[i].days < found[j].days })
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Days < found[j].Days })
+	return found
+}
+
+func deadlines(open []briefTask, now time.Time) []string {
 	var out []string
-	for _, f := range found {
+	for _, f := range upcoming(open, now) {
 		mark := " "
-		if f.days <= 2 || f.days == 7 || f.days == 14 {
+		if f.Days <= 2 || f.Days == 7 || f.Days == 14 {
 			mark = "!"
 		}
-		out = append(out, fmt.Sprintf("%s %2d days  %s", mark, f.days, f.title))
+		out = append(out, fmt.Sprintf("%s %2d days  %s", mark, f.Days, f.Title))
 	}
 	return out
 }

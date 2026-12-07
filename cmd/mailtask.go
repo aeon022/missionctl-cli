@@ -20,7 +20,7 @@ var (
 	mtPick               int
 	mtDraft, mtDry       bool
 	mtOpen, mtHold       bool
-	mtAccount            string
+	mtAccount, mtFrom    string
 )
 
 var mailtaskCmd = &cobra.Command{
@@ -43,6 +43,7 @@ func init() {
 	f.BoolVar(&mtOpen, "open", false, "All unanswered mails whose subject matches, not just one")
 	f.BoolVar(&mtHold, "hold", false, "Enter a '❓ ANFRAGE' all-day event for each free date (needs --cal)")
 	f.StringVar(&mtAccount, "account", "", "Mail account for the reply draft")
+	f.StringVar(&mtFrom, "from", "", "Only mails from this address")
 	rootCmd.AddCommand(mailtaskCmd)
 }
 
@@ -177,21 +178,38 @@ func runMailtask(_ *cobra.Command, args []string) error {
 		hits = hits[mtPick-1 : mtPick]
 	}
 
-	// search/pending carry a preview; the inbox cache has full bodies
-	var inbox []mailHit
-	runToolJSON("mailctl", []string{"inbox", "--count", "500", "--json"}, &inbox)
-	for _, m := range hits {
-		for _, x := range inbox {
-			if x.Subject == m.Subject && x.From == m.From && len(x.Body) > len(m.Body) {
-				m.Body = x.Body
-				break
+	if mtFrom != "" {
+		var only []mailHit
+		for _, h := range hits {
+			if strings.EqualFold(parseFrom(h.From).Address, mtFrom) {
+				only = append(only, h)
 			}
 		}
+		if hits = only; len(hits) == 0 {
+			return fmt.Errorf("no matching mail from %s", mtFrom)
+		}
+	}
+	withBodies(hits)
+	for _, m := range hits {
 		if err := handleMail(m, have); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// withBodies swaps previews (search, pending) for the full bodies of the inbox cache.
+func withBodies(hits []mailHit) {
+	var inbox []mailHit
+	runToolJSON("mailctl", []string{"inbox", "--count", "500", "--json"}, &inbox)
+	for i := range hits {
+		for _, x := range inbox {
+			if x.Subject == hits[i].Subject && x.From == hits[i].From && len(x.Body) > len(hits[i].Body) {
+				hits[i].Body = x.Body
+				break
+			}
+		}
+	}
 }
 
 func handleMail(m mailHit, have map[string]bool) error {
