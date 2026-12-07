@@ -58,6 +58,9 @@ missionctl notify --dry-run
 | `missionctl`         | Dashboard TUI — same briefing as `status`, press 1-9/enter to jump into a tool, `/` to search |
 | `missionctl doctor`  | Installed tools, env vars, MCP registration, DB freshness, daemons  |
 | `missionctl status`  | Daily briefing: tasks, calendar, timer, diary, budget, habits, notes, mail |
+| `missionctl briefing` | Deadlines, events, tasks, unread and unanswered mail, habits (`--notify`, `--out`, `--install HH:MM`) |
+| `missionctl mailtask` | Mail to reply task with calendar check (`--open`, `--cal`, `--draft`, `--hold`, `--dry-run`) |
+| `missionctl mcp`     | MCP server with `briefing` and `mail_to_task` |
 | `missionctl log`     | Activity log: what you did across the suite (`--since`, `--tool`, `--json`) |
 | `missionctl search`  | Search all tools at once (`--per-tool N`, `--json`)                 |
 | `missionctl plan`    | AI day plan from calendar, open tasks, habits (`--lang`, `--show-prompt`) |
@@ -260,6 +263,33 @@ shapes in *your* terminal and theme. `--all` renders every theme preset in turn
 (`terminal` = your terminal's own ANSI palette, the default; `classic`, `catppuccin`, `dracula`, `gruvbox`, `nord`, `one-dark`, `solarized`, `tokyo-night`).
 Set `MISSIONCTL_ICONS=nerd` (or `icons: nerd` in `~/.config/missionctl/ui.yaml`) to use Nerd
 Font glyphs; the default is plain Unicode that needs no special font.
+
+### `missionctl briefing` (macOS)
+
+```bash
+missionctl briefing
+missionctl briefing --install 07:00 --out ~/vault/Briefing.md
+launchctl load ~/Library/LaunchAgents/sh.missionctl.briefing.plist
+```
+
+Deadlines are open tasks whose title mentions Frist, Deadline, Abgabe or einreichen, due within 14 days. `--out` only overwrites files it generated. The scheduled run may need Full Disk Access for the `missionctl` binary, otherwise "waiting for your reply" is not available.
+
+### `missionctl mailtask SEARCH` (macOS)
+
+```bash
+missionctl mailtask "Raummiete" --open --cal Events --dry-run
+missionctl mailtask "Raummiete" --open --cal Events --draft --hold
+```
+
+Creates a reply task, checks the dates the mail mentions against the calendar, and optionally saves a draft (never sends) or enters a provisional all-day event (visible to everyone who shares that calendar). Own reply text: `~/.config/missionctl/templates/<word>.md`, used when the subject contains `<word>`, with `{name}` and `{termine}`. Date detection and reply texts are German for now.
+
+### `missionctl mcp`
+
+```bash
+claude mcp add --scope user missionctl -- missionctl mcp
+```
+
+Tools: `briefing` (read only) and `mail_to_task` (preview unless `dry_run=false`; no `--hold`).
 
 ### `missionctl init`
 
