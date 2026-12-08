@@ -49,13 +49,30 @@ func init() {
 
 var dateRe = regexp.MustCompile(`\b(\d{1,2})\.\s?(\d{1,2})\.(\d{4}|\d{2})?`)
 
+// listRe matches days that share the month of the date after them: "10. oder 11.12.", "3./4.5.".
+// The leading group keeps the month of "9.1. oder 16.1." from being read as a day.
+var listRe = regexp.MustCompile(`(^|[^\d.])((?:\d{1,2}\.\s?(?:oder|od\.|und|u\.|bzw\.|bis|/|,|\+|&|-|–)\s?)+)\d{1,2}\.\s?(\d{1,2})\.(\d{4}|\d{2})?`)
+var dayRe = regexp.MustCompile(`\d{1,2}`)
+
+// spreadDays writes the shared month (and year) onto each listed day.
+func spreadDays(text string) string {
+	return listRe.ReplaceAllStringFunc(text, func(s string) string {
+		m := listRe.FindStringSubmatch(s)
+		var days []string
+		for _, d := range dayRe.FindAllString(m[2], -1) {
+			days = append(days, d+"."+m[3]+"."+m[4])
+		}
+		return m[1] + strings.Join(days, " ") + " " + s[len(m[1])+len(m[2]):]
+	})
+}
+
 // mentionedDates returns upcoming German-style dates (9.1., 09.01.2027) in
 // text. Without a year it is the next such day after now.
 func mentionedDates(text string, now time.Time) []time.Time {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	seen := map[time.Time]bool{}
 	var out []time.Time
-	for _, m := range dateRe.FindAllStringSubmatch(text, -1) {
+	for _, m := range dateRe.FindAllStringSubmatch(spreadDays(text), -1) {
 		day, _ := strconv.Atoi(m[1])
 		month, _ := strconv.Atoi(m[2])
 		year := now.Year()
