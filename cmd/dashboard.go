@@ -461,12 +461,15 @@ func tickEvery(d time.Duration) tea.Cmd {
 }
 
 func (m dashboardModel) Init() tea.Cmd {
-	return tea.Batch(tickEvery(time.Second), refreshCmd(), loadAgendaCmd())
+	return tea.Batch(theme.WatchCmd(), tickEvery(time.Second), refreshCmd(), loadAgendaCmd())
 }
 
 // Update invalidates the cached body for every message but wheel scrolling, which only moves m.scroll.
 // A trackpad sends dozens of wheel events a second and rebuilding the whole grid for each made scrolling stutter.
 func (m dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if c, ok := theme.Watch(msg); ok {
+		return m, c
+	}
 	if _, wheel := msg.(tea.MouseWheelMsg); !wheel {
 		m.gen++
 	}
