@@ -70,7 +70,7 @@ var obsidianFiles = []obsidianFile{
 // installObsidian downloads every file first and writes only when all of them arrived, so a
 // failed download never leaves a half-updated plugin behind.
 func installObsidian(base string, vaults []string, force bool) ([]string, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := obsidianClient()
 	data := make([][]byte, len(obsidianFiles))
 	for i, f := range obsidianFiles {
 		b, err := download(client, fmt.Sprintf("%s/%s/releases/latest/download/%s", base, f.repo, f.name))
@@ -89,18 +89,67 @@ func installObsidian(base string, vaults []string, force bool) ([]string, error)
 			out = append(out, v+": has a different missionctl plugin build, skipped (use --force to replace it)")
 			continue
 		}
-		for i, f := range obsidianFiles {
-			dir := filepath.Join(v, ".obsidian", f.dir, "missionctl")
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return out, err
-			}
-			if err := os.WriteFile(filepath.Join(dir, f.name), data[i], 0o644); err != nil {
-				return out, err
-			}
+		if err := writeVault(v, data); err != nil {
+			out = append(out, v+": "+err.Error())
+			continue
 		}
 		out = append(out, v+": plugin and theme installed")
 	}
 	return out, nil
+}
+
+// writeVault puts every file next to its target first and renames them only when all are
+// written: no half-updated plugin, and a symlinked target is replaced, never followed.
+func writeVault(v string, data [][]byte) error {
+	tmps := make([]string, len(obsidianFiles))
+	defer func() {
+		for _, t := range tmps {
+			if t != "" {
+				_ = os.Remove(t)
+			}
+		}
+	}()
+	for i, f := range obsidianFiles {
+		dir := filepath.Join(v, ".obsidian", f.dir, "missionctl")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		t, err := os.CreateTemp(dir, ".mc-*")
+		if err != nil {
+			return err
+		}
+		tmps[i] = t.Name()
+		_, err = t.Write(data[i])
+		if cerr := t.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = os.Chmod(t.Name(), 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for i, f := range obsidianFiles {
+		if err := os.Rename(tmps[i], filepath.Join(v, ".obsidian", f.dir, "missionctl", f.name)); err != nil {
+			return err
+		}
+		tmps[i] = ""
+	}
+	return nil
+}
+
+// obsidianClient refuses to leave HTTPS on a redirect: the plugin runs with full Node rights.
+func obsidianClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return fmt.Errorf("redirect to %s refused", r.URL.Scheme)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("too many redirects")
+		}
+		return nil
+	}}
 }
 
 const obsidianMaxFile = 5 << 20

@@ -95,3 +95,36 @@ func TestInstallObsidianSkipsOtherBuildUnlessForced(t *testing.T) {
 		t.Errorf("--force did not install: %s", got)
 	}
 }
+
+func TestInstallObsidianNeverWritesThroughSymlinks(t *testing.T) {
+	home := t.TempDir()
+	victim := filepath.Join(home, ".zshrc")
+	_ = os.WriteFile(victim, []byte("keep me"), 0o644)
+	v := filepath.Join(home, "V")
+	dir := filepath.Join(v, ".obsidian", "plugins", "missionctl")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"authorUrl":"https://missionctl.sh"}`), 0o644)
+	_ = os.Symlink(victim, filepath.Join(dir, "main.js"))
+	other := filepath.Join(home, "W")
+	_ = os.MkdirAll(filepath.Join(other, ".obsidian"), 0o755)
+
+	out, _ := installObsidian(releaseServer(t, "").URL, []string{v, other}, false)
+	if got, _ := os.ReadFile(victim); string(got) != "keep me" {
+		t.Fatalf("wrote through a symlink: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(other, ".obsidian", "plugins", "missionctl", "main.js")); err != nil {
+		t.Errorf("a failing vault stopped the others: %v", out)
+	}
+}
+
+func TestDownloadRefusesRedirectToHTTP(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("evil")) }))
+	t.Cleanup(plain.Close)
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, plain.URL, http.StatusFound) }))
+	t.Cleanup(tls.Close)
+	c := obsidianClient()
+	c.Transport = tls.Client().Transport
+	if _, err := download(c, tls.URL+"/main.js"); err == nil {
+		t.Fatal("followed a redirect from https to http")
+	}
+}
