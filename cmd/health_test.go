@@ -80,3 +80,30 @@ func TestSlowMailIssues(t *testing.T) {
 		t.Fatalf("slow sync not flagged: %v", got)
 	}
 }
+
+func TestStaleProcessIssues(t *testing.T) {
+	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
+	built := now.Add(-2 * time.Hour)
+	bin := func(string) (time.Time, bool) { return built, true }
+	ps := []string{
+		"05:00:00 /Users/x/.local/bin/notectl mcp", // started 5 h ago, before the build → stale
+		"01:00:00 /Users/x/.local/bin/notectl mcp", // started after the build → fine
+		"1-02:00:00 missionctl",                    // 26 h → stale
+		"09:00:00 /bin/zsh -l",                     // not a suite tool
+		"garbage",
+	}
+	got := staleProcessIssues(ps, bin, now)
+	want := []string{"notectl mcp runs an old build (restart it)", "missionctl runs an old build (restart it)"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q", got)
+	}
+	if d, ok := parseEtime("2-03:04:05"); !ok || d != 51*time.Hour+4*time.Minute+5*time.Second {
+		t.Fatalf("parseEtime: %v %v", d, ok)
+	}
+}
+
+func TestReviewNoteTitle(t *testing.T) {
+	if got := reviewNoteTitle(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)); got != "Review 2026-W53" {
+		t.Fatalf("got %q", got) // 1 Jan 2027 belongs to ISO week 53 of 2026
+	}
+}

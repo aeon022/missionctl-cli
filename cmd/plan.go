@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -191,7 +193,7 @@ func streamLLM(ctx context.Context, w io.Writer, system, user string) error {
 
 var planLang, reviewLang string
 var planShowPrompt, reviewShowPrompt bool
-var reviewPlain, reviewJSON, reviewMoney bool
+var reviewPlain, reviewJSON, reviewMoney, reviewToNote bool
 var reviewDays int
 
 var planCmd = &cobra.Command{
@@ -219,12 +221,23 @@ Health appears only as one aggregate percentage; money only with --money.`,
 		if reviewDays < 1 || reviewDays > 366 {
 			return fmt.Errorf("--days must be between 1 and 366")
 		}
+		if reviewToNote && (reviewJSON || reviewShowPrompt) {
+			return fmt.Errorf("--to-note works with the AI review or --plain, not with --json or --show-prompt")
+		}
+		var buf bytes.Buffer
+		var out io.Writer = cliOut
+		if reviewToNote {
+			out = io.MultiWriter(cliOut, &buf)
+		}
 		if reviewPlain || reviewJSON {
 			s := gatherWeek(time.Now(), reviewDays, reviewMoney)
 			if reviewJSON {
 				return renderWeekJSON(cliOut, s)
 			}
-			renderWeek(cliOut, s)
+			renderWeek(out, s)
+			if reviewToNote {
+				return saveReviewNote(time.Now(), "```\n"+strings.Trim(buf.String(), "\n")+"\n```\n")
+			}
 			return nil
 		}
 		sys, user := buildReviewPrompt(gatherReviewContext(time.Now()), reviewLang)
@@ -232,7 +245,13 @@ Health appears only as one aggregate percentage; money only with --money.`,
 			fmt.Fprintln(cliOut, sys+"\n\n"+user)
 			return nil
 		}
-		return streamLLM(context.Background(), cliOut, sys, user)
+		if err := streamLLM(context.Background(), out, sys, user); err != nil {
+			return err
+		}
+		if reviewToNote {
+			return saveReviewNote(time.Now(), buf.String())
+		}
+		return nil
 	},
 }
 
@@ -245,5 +264,27 @@ func init() {
 	reviewCmd.Flags().BoolVar(&reviewJSON, "json", false, "Same numbers as JSON (implies --plain)")
 	reviewCmd.Flags().BoolVar(&reviewMoney, "money", false, "Include income, spending and net worth (--plain/--json)")
 	reviewCmd.Flags().IntVar(&reviewDays, "days", 7, "Days to cover (--plain/--json)")
+	reviewCmd.Flags().BoolVar(&reviewToNote, "to-note", false, "Also save the review as a note via notectl (\"Review 2026-W50\", tag review)")
 	rootCmd.AddCommand(planCmd, reviewCmd)
+}
+
+// reviewNoteTitle names the note after the ISO week, so a second run the same week is easy to spot.
+func reviewNoteTitle(now time.Time) string {
+	y, w := now.ISOWeek()
+	return fmt.Sprintf("Review %d-W%02d", y, w)
+}
+
+// saveReviewNote hands the review to notectl, which writes it to the configured source (Obsidian or Apple Notes).
+func saveReviewNote(now time.Time, body string) error {
+	if !onPath("notectl") {
+		return fmt.Errorf("--to-note needs notectl on PATH")
+	}
+	title := reviewNoteTitle(now)
+	cmd := exec.Command("notectl", "write", title, "--tags", "review")
+	cmd.Stdin = strings.NewReader(body)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("notectl write: %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	fmt.Fprintln(os.Stderr, dashMutedStyle.Render("saved as note “"+title+"”"))
+	return nil
 }

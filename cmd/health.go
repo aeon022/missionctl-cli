@@ -3,7 +3,9 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,6 +108,79 @@ func slowMailIssues(status map[string]syncResult) []string {
 	return nil
 }
 
+// parseEtime reads ps's elapsed time "[[dd-]hh:]mm:ss".
+func parseEtime(s string) (time.Duration, bool) {
+	days := 0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return 0, false
+		}
+		days, s = n, rest
+	}
+	secs := 0
+	for _, f := range strings.Split(s, ":") {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return 0, false
+		}
+		secs = secs*60 + n
+	}
+	return time.Duration(days)*24*time.Hour + time.Duration(secs)*time.Second, true
+}
+
+// staleProcessIssues lists running suite tools (dashboards, MCP servers) whose binary was rebuilt after they
+// started: they keep running the old code until restarted. ps lines are "ETIME ARGS" (ps -axo etime=,args=).
+func staleProcessIssues(psLines []string, binTime func(arg0 string) (time.Time, bool), now time.Time) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range psLines {
+		f := strings.Fields(l)
+		if len(f) < 2 || !strings.HasSuffix(filepath.Base(f[1]), "ctl") {
+			continue
+		}
+		el, ok := parseEtime(f[0])
+		if !ok {
+			continue
+		}
+		bt, ok := binTime(f[1])
+		if !ok || !bt.After(now.Add(-el).Add(time.Minute)) {
+			continue
+		}
+		name := filepath.Base(f[1])
+		if len(f) > 2 {
+			name += " " + f[2]
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name+" runs an old build (restart it)")
+		}
+	}
+	return out
+}
+
+func runningStaleProcesses(now time.Time) []string {
+	b, err := exec.Command("ps", "-axo", "etime=,args=").Output()
+	if err != nil {
+		return nil
+	}
+	return staleProcessIssues(strings.Split(string(b), "\n"), func(arg0 string) (time.Time, bool) {
+		path := arg0
+		if !filepath.IsAbs(path) {
+			p, err := exec.LookPath(path)
+			if err != nil {
+				return time.Time{}, false
+			}
+			path = p
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return info.ModTime(), true
+	}, now)
+}
+
 // healthIssues gathers everything for the dashboard line.
 func healthIssues(now time.Time) []string {
 	var visible, out []string
@@ -123,6 +198,7 @@ func healthIssues(now time.Time) []string {
 		}
 	}
 	out = append(out, slowMailIssues(status)...)
+	out = append(out, runningStaleProcesses(now)...)
 	out = append(out, staleSyncIssues(visible, func(tool string) (time.Time, bool) {
 		if r, ok := status[tool]; ok && !r.LastOK.IsZero() {
 			return r.LastOK, true // the real last successful sync, not just the last DB write
