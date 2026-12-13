@@ -71,3 +71,12 @@ func TestConflictCopyIssues(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestSlowMailIssues(t *testing.T) {
+	if got := slowMailIssues(map[string]syncResult{"mailctl": {OK: true, Secs: 0.4}}); got != nil {
+		t.Fatalf("fast sync flagged: %v", got)
+	}
+	if got := slowMailIssues(map[string]syncResult{"mailctl": {OK: true, Secs: 81}}); len(got) != 1 {
+		t.Fatalf("slow sync not flagged: %v", got)
+	}
+}

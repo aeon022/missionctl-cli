@@ -97,6 +97,15 @@ func igTokenIssues(cfgs map[string]string, now time.Time) []string {
 	return out
 }
 
+// slowMailIssues flags a mailctl sync that took long: without Full Disk Access it cannot read
+// Mail.app's Envelope Index and falls back to AppleScript (~80 s instead of < 1 s).
+func slowMailIssues(status map[string]syncResult) []string {
+	if r, ok := status["mailctl"]; ok && r.OK && r.Secs > 20 {
+		return []string{fmt.Sprintf("mailctl sync slow (%.0fs): give missionctl Full Disk Access", r.Secs)}
+	}
+	return nil
+}
+
 // healthIssues gathers everything for the dashboard line.
 func healthIssues(now time.Time) []string {
 	var visible, out []string
@@ -113,6 +122,7 @@ func healthIssues(now time.Time) []string {
 			out = append(out, fmt.Sprintf("%s sync failed: %s", t, r.Err))
 		}
 	}
+	out = append(out, slowMailIssues(status)...)
 	out = append(out, staleSyncIssues(visible, func(tool string) (time.Time, bool) {
 		if r, ok := status[tool]; ok && !r.LastOK.IsZero() {
 			return r.LastOK, true // the real last successful sync, not just the last DB write
