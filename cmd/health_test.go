@@ -86,14 +86,22 @@ func TestStaleProcessIssues(t *testing.T) {
 	built := now.Add(-2 * time.Hour)
 	bin := func(string) (time.Time, bool) { return built, true }
 	ps := []string{
-		"05:00:00 /Users/x/.local/bin/notectl mcp", // started 5 h ago, before the build → stale
-		"01:00:00 /Users/x/.local/bin/notectl mcp", // started after the build → fine
-		"1-02:00:00 missionctl",                    // 26 h → stale
-		"09:00:00 /bin/zsh -l",                     // not a suite tool
+		"1 0 9-00:00:00 /sbin/launchd",
+		"10 1 3-00:00:00 /Applications/X.app/agy",
+		"20 1 06:00:00 claude --resume eb1ffb67-0f3a-4219",
+		"11 10 05:00:00 /Users/x/.local/bin/notectl mcp", // started before the build → stale, in agy
+		"21 20 05:00:00 notectl mcp",                     // stale, in that Claude session
+		"22 20 01:00:00 /Users/x/.local/bin/taskctl mcp", // started after the build → fine
+		"30 1 1-02:00:00 missionctl",                     // launched by launchd → no parent label
+		"31 1 09:00:00 /bin/zsh -l",                      // not a suite tool
 		"garbage",
 	}
 	got := staleProcessIssues(ps, bin, now)
-	want := []string{"notectl mcp runs an old build (restart it)", "missionctl runs an old build (restart it)"}
+	want := []string{
+		"notectl mcp in agy runs an old build (restart it)",
+		"notectl mcp in claude eb1ffb67 runs an old build (restart it)",
+		"missionctl runs an old build (restart it)",
+	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q", got)
 	}

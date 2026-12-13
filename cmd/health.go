@@ -130,26 +130,44 @@ func parseEtime(s string) (time.Duration, bool) {
 }
 
 // staleProcessIssues lists running suite tools (dashboards, MCP servers) whose binary was rebuilt after they
-// started: they keep running the old code until restarted. ps lines are "ETIME ARGS" (ps -axo etime=,args=).
+// started: they keep running the old code until restarted. ps lines are "PID PPID ETIME ARGS"
+// (ps -axo pid=,ppid=,etime=,args=); the parent is named so you know what to restart.
 func staleProcessIssues(psLines []string, binTime func(arg0 string) (time.Time, bool), now time.Time) []string {
-	var out []string
-	seen := map[string]bool{}
+	type proc struct {
+		ppid, etime string
+		args        []string
+	}
+	procs := map[string]proc{}
+	var order []string
 	for _, l := range psLines {
 		f := strings.Fields(l)
-		if len(f) < 2 || !strings.HasSuffix(filepath.Base(f[1]), "ctl") {
+		if len(f) < 4 {
 			continue
 		}
-		el, ok := parseEtime(f[0])
+		procs[f[0]] = proc{f[1], f[2], f[3:]}
+		order = append(order, f[0])
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, pid := range order {
+		p := procs[pid]
+		if !strings.HasSuffix(filepath.Base(p.args[0]), "ctl") {
+			continue
+		}
+		el, ok := parseEtime(p.etime)
 		if !ok {
 			continue
 		}
-		bt, ok := binTime(f[1])
+		bt, ok := binTime(p.args[0])
 		if !ok || !bt.After(now.Add(-el).Add(time.Minute)) {
 			continue
 		}
-		name := filepath.Base(f[1])
-		if len(f) > 2 {
-			name += " " + f[2]
+		name := filepath.Base(p.args[0])
+		if len(p.args) > 1 {
+			name += " " + p.args[1]
+		}
+		if parent, ok := procs[p.ppid]; ok && p.ppid != "1" { // launchd says nothing
+			name += " in " + parentLabel(parent.args)
 		}
 		if !seen[name] {
 			seen[name] = true
@@ -159,8 +177,23 @@ func staleProcessIssues(psLines []string, binTime func(arg0 string) (time.Time, 
 	return out
 }
 
+// parentLabel names the program that started a tool: "agy", "claude eb1ffb67" (session of --resume), …
+func parentLabel(args []string) string {
+	label := filepath.Base(args[0])
+	for i, a := range args[:len(args)-1] {
+		if a == "--resume" {
+			id := args[i+1]
+			if len(id) > 8 {
+				id = id[:8]
+			}
+			label += " " + id
+		}
+	}
+	return label
+}
+
 func runningStaleProcesses(now time.Time) []string {
-	b, err := exec.Command("ps", "-axo", "etime=,args=").Output()
+	b, err := exec.Command("ps", "-axo", "pid=,ppid=,etime=,args=").Output()
 	if err != nil {
 		return nil
 	}
