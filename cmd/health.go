@@ -99,7 +99,7 @@ func igTokenIssues(cfgs map[string]string, now time.Time) []string {
 
 // healthIssues gathers everything for the dashboard line.
 func healthIssues(now time.Time) []string {
-	var visible []string
+	var visible, out []string
 	for _, c := range dashboardCards {
 		for _, s := range syncableTools {
 			if c.tool == s {
@@ -107,13 +107,22 @@ func healthIssues(now time.Time) []string {
 			}
 		}
 	}
-	out := staleSyncIssues(visible, func(tool string) (time.Time, bool) {
+	status := loadSyncStatus()
+	for _, t := range visible {
+		if r, ok := status[t]; ok && !r.OK {
+			out = append(out, fmt.Sprintf("%s sync failed: %s", t, r.Err))
+		}
+	}
+	out = append(out, staleSyncIssues(visible, func(tool string) (time.Time, bool) {
+		if r, ok := status[tool]; ok && !r.LastOK.IsZero() {
+			return r.LastOK, true // the real last successful sync, not just the last DB write
+		}
 		info, err := os.Stat(expandHome(resolvedToolDBPath(tool)))
 		if err != nil {
 			return time.Time{}, false
 		}
 		return info.ModTime(), true
-	}, now)
+	}, now)...)
 	out = append(out, conflictCopyIssues(toolDBOrder, func(tool string) string { return expandHome(resolvedToolDBPath(tool)) })...)
 	cfgs := map[string]string{}
 	if home, err := os.UserHomeDir(); err == nil {

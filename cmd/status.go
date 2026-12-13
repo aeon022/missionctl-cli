@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,7 +112,16 @@ func runStatus(_ *cobra.Command, _ []string) error {
 	printStatus := func(label, tool string, s cardStatus) {
 		lines := strings.Split(s.text, "\n")
 		if age := syncAge(tool); age != "" {
-			lines = append(lines, "synced "+age)
+			// only taskctl/calctl/notectl/mailctl pull from an outside source; for the rest the
+			// DB mtime just says when something was last entered, and "synced" misled
+			verb := "changed "
+			if slices.Contains(syncableTools, tool) {
+				verb = "synced "
+				if r, ok := loadSyncStatus()[tool]; ok && !r.LastOK.IsZero() {
+					age = ago(time.Since(r.LastOK))
+				}
+			}
+			lines = append(lines, verb+age)
 		}
 		fmt.Fprintf(cliOut, "  %s %s\n", labelStyle.Render(label), lines[0])
 		for _, l := range lines[1:] {

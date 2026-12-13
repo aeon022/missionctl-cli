@@ -317,14 +317,7 @@ type syncStepMsg struct {
 
 func syncStepCmd(idx int) tea.Cmd {
 	return func() tea.Msg {
-		out, err := exec.Command(syncableTools[idx], "sync").CombinedOutput()
-		if err != nil {
-			// name the cause, not just the tool: the last output line usually says why
-			if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); lines[len(lines)-1] != "" {
-				err = fmt.Errorf("%s", lines[len(lines)-1])
-			}
-		}
-		return syncStepMsg{idx: idx, err: err}
+		return syncStepMsg{idx: idx, err: syncOne(syncableTools[idx], 0)}
 	}
 }
 
