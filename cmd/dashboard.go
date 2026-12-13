@@ -317,7 +317,13 @@ type syncStepMsg struct {
 
 func syncStepCmd(idx int) tea.Cmd {
 	return func() tea.Msg {
-		err := exec.Command(syncableTools[idx], "sync").Run()
+		out, err := exec.Command(syncableTools[idx], "sync").CombinedOutput()
+		if err != nil {
+			// name the cause, not just the tool: the last output line usually says why
+			if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); lines[len(lines)-1] != "" {
+				err = fmt.Errorf("%s", lines[len(lines)-1])
+			}
+		}
 		return syncStepMsg{idx: idx, err: err}
 	}
 }
@@ -725,7 +731,7 @@ func (m dashboardModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case syncStepMsg:
 		if msg.err != nil {
-			m.syncFailed = append(m.syncFailed, syncableTools[msg.idx])
+			m.syncFailed = append(m.syncFailed, syncableTools[msg.idx]+" ("+msg.err.Error()+")")
 		}
 		next := msg.idx + 1
 		if next < len(syncableTools) {
