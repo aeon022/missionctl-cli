@@ -112,6 +112,10 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	checkDaemons(checkMark, crossMark, dashMark, nameStyle, pathStyle)
 
 	fmt.Fprintln(cliOut)
+	if line := inboxDoctorLine(inboxDir(), checkMark, crossMark); line != "" {
+		fmt.Fprintln(cliOut, line)
+		fmt.Fprintln(cliOut)
+	}
 
 	if len(missing) > 0 {
 		return fmt.Errorf("%d tool(s) not found: %v", len(missing), missing)
