@@ -241,3 +241,18 @@ func TestInboxDoctorLine(t *testing.T) {
 		t.Errorf("got %q", l)
 	}
 }
+
+func TestParseInboxEntryFlatShortcutForm(t *testing.T) {
+	e, err := parseInboxEntry([]byte(`{"art":"timer","zeit":"2026-12-16T09:12+01:00","aktion":"start","aufgabe":"W","projekt":"ohne Projekt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, args, err := inboxCommand(e, "/x")
+	want := []string{"start", "W", "--at", "2026-12-16T09:12:00+01:00"}
+	if err != nil || name != "timectl" || !reflect.DeepEqual(args, want) {
+		t.Fatalf("got %s %q %v, want timectl %q", name, args, err, want)
+	}
+	if _, err := parseInboxEntry([]byte(`{"art":"timer","zeit":"gestern"}`)); err == nil {
+		t.Error("bad zeit must fail")
+	}
+}

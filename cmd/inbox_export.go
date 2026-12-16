@@ -40,8 +40,10 @@ type exportListen struct {
 		Seit    string `json:"seit,omitempty"`
 	} `json:"timer"`
 	Projekte []string `json:"projekte"`
-	Aufgaben []string `json:"aufgaben"`
-	Fehler   int      `json:"fehler"`
+	// plain string list, because "Choose from List" in Shortcuts shows dictionaries badly
+	OffeneGewohnheiten []string `json:"offene_gewohnheiten"`
+	Aufgaben           []string `json:"aufgaben"`
+	Fehler             int      `json:"fehler"`
 }
 
 func inboxJSON(v any, tool string, args ...string) bool {
@@ -82,6 +84,9 @@ func gatherListen(dir string, now time.Time) exportListen {
 	if inboxJSON(&hb, "habctl", "today", "--json") {
 		for _, h := range hb.Data {
 			l.Gewohnheiten = append(l.Gewohnheiten, exportHabit{h.Name, h.CheckedToday})
+			if !h.CheckedToday {
+				l.OffeneGewohnheiten = append(l.OffeneGewohnheiten, h.Name)
+			}
 		}
 	}
 
@@ -105,7 +110,10 @@ func gatherListen(dir string, now time.Time) exportListen {
 			}
 		}
 	}
-	l.Projekte, l.Aufgaben = uniqSorted(projs), uniqSorted(tasks)
+	l.Projekte, l.Aufgaben = append([]string{ohneProjekt}, uniqSorted(projs)...), uniqSorted(tasks)
+	if l.OffeneGewohnheiten == nil {
+		l.OffeneGewohnheiten = []string{}
+	}
 
 	failed, _ := filepath.Glob(filepath.Join(dir, "inbox", "failed", "*.json"))
 	l.Fehler = len(failed)
@@ -126,7 +134,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,SFMon
 </style></head><body>`)
 	fmt.Fprintf(&b, `<h1>mission<span>ctl</span></h1><div class="stand">Stand: %s</div>`, e(now.Format("02.01.2006 15:04")))
 	if l.Fehler > 0 {
-		fmt.Fprintf(&b, `<section class="warn">%d Eintrag/Einträge vom iPhone konnten nicht verbucht werden: siehe iCloud Drive → missionctl → inbox → failed.</section>`, l.Fehler)
+		fmt.Fprintf(&b, `<section class="warn">%d Eintrag/Einträge vom iPhone konnten nicht verbucht werden: siehe iCloud Drive → Shortcuts → missionctl → inbox → failed.</section>`, l.Fehler)
 	}
 	b.WriteString(`<section><h2>Timer</h2>`)
 	if l.Timer.Laeuft {

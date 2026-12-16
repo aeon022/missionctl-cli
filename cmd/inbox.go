@@ -1,6 +1,7 @@
 package cmd
 
-// missionctl inbox books what the iPhone shortcuts drop into iCloud Drive/missionctl/inbox/.
+// missionctl inbox books what the iPhone shortcuts drop into iCloud Drive/Shortcuts/missionctl/inbox/
+// (the Shortcuts folder is the only one "Save File" can write to without a picker).
 // The phone never touches a database: every entry is one JSON file, booked here through the
 // tool's own CLI, then moved to done/ (or failed/ with a .error.txt). Health data is out of
 // scope on purpose: there is no "medikament" kind, and the export never reads healthctl.
@@ -21,10 +22,9 @@ import (
 )
 
 type inboxEntry struct {
-	V     int            `json:"v"`
-	Art   string         `json:"art"`
-	Zeit  time.Time      `json:"zeit"`
-	Daten map[string]any `json:"daten"`
+	Art   string
+	Zeit  time.Time
+	Daten map[string]any
 }
 
 // inboxDir is the shared folder; MISSIONCTL_INBOX_DIR overrides it (tests, other cloud folders).
@@ -32,20 +32,43 @@ func inboxDir() string {
 	if d := os.Getenv("MISSIONCTL_INBOX_DIR"); d != "" {
 		return d
 	}
-	return expandHome("~/Library/Mobile Documents/com~apple~CloudDocs/missionctl")
+	return expandHome("~/Library/Mobile Documents/iCloud~is~workflow~my~workflows/Documents/missionctl")
 }
+
+// ohneProjekt is the first pick in the shortcut's project list.
+const ohneProjekt = "ohne Projekt"
 
 var inboxRun = func(name string, args ...string) ([]byte, error) {
 	return exec.Command(name, args...).CombinedOutput()
 }
 
+// parseInboxEntry accepts {"art","zeit","daten":{…}} and the flat form the shortcuts write
+// ({"art","zeit", …fields}); "zeit" may be RFC 3339 with or without seconds.
 func parseInboxEntry(b []byte) (inboxEntry, error) {
-	var e inboxEntry
-	if err := json.Unmarshal(b, &e); err != nil {
-		return e, fmt.Errorf("kein gültiges JSON: %w", err)
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return inboxEntry{}, fmt.Errorf("kein gültiges JSON: %w", err)
+	}
+	e := inboxEntry{Daten: map[string]any{}}
+	e.Art, _ = m["art"].(string)
+	z, _ := m["zeit"].(string)
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05"} {
+		if t, err := time.ParseInLocation(layout, strings.TrimSpace(z), time.Local); err == nil {
+			e.Zeit = t
+			break
+		}
 	}
 	if e.Zeit.IsZero() {
-		return e, errors.New(`"zeit" fehlt`)
+		return e, fmt.Errorf("zeit %q ist kein ISO-8601-Zeitpunkt", z)
+	}
+	if d, ok := m["daten"].(map[string]any); ok {
+		e.Daten = d
+	} else {
+		for k, v := range m {
+			if k != "art" && k != "zeit" && k != "v" {
+				e.Daten[k] = v
+			}
+		}
 	}
 	return e, nil
 }
@@ -103,7 +126,7 @@ func inboxCommand(e inboxEntry, dir string) (string, []string, error) {
 				return "", nil, errors.New("aufgabe fehlt")
 			}
 			args := []string{"start", task}
-			if p := e.str("projekt"); p != "" {
+			if p := e.str("projekt"); p != "" && p != ohneProjekt {
 				args = append(args, "-p", p)
 			}
 			return "timectl", append(args, "--at", at), nil
