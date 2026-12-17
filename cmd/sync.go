@@ -87,8 +87,15 @@ func recordSync(tool string, r syncResult) {
 }
 
 // lastLine is the last non-empty line of a tool's output: usually the reason it failed.
+// lastLine picks the error to log from a tool's output: cobra's "Error: …"
+// line if there is one (cobra prints the usage text after it), else the last line.
 func lastLine(out []byte) string {
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for _, l := range lines {
+		if strings.HasPrefix(l, "Error: ") {
+			return strings.TrimSpace(l)
+		}
+	}
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 

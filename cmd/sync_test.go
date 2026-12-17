@@ -52,3 +52,13 @@ func TestSyncOne(t *testing.T) {
 		t.Fatalf("failure: err=%v status=%+v", err, r)
 	}
 }
+
+func TestLastLinePrefersCobraError(t *testing.T) {
+	out := []byte("Error: osascript: Mail got an error: timed out\nUsage:\n  mailctl sync [flags]\n\nGlobal Flags:\n      --json   Output as JSON\n")
+	if got := lastLine(out); got != "Error: osascript: Mail got an error: timed out" {
+		t.Fatalf("got %q", got)
+	}
+	if got := lastLine([]byte("first\nlast\n")); got != "last" {
+		t.Fatalf("got %q", got)
+	}
+}
