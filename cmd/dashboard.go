@@ -55,9 +55,10 @@ var allDashboardCards = []dashboardCard{
 	{"e", "🧾", "Receipts", "receiptctl", lipgloss.Color("5"), receiptStatus, nil},
 	{"c", "👥", "People", "rolodexctl", lipgloss.Color("13"), peopleStatus, nil},
 	{"p", "📣", "Postctl", "postctl", lipgloss.Color("13"), postctlStatus, nil},
+	{"v", "🎞", "Wallpaper", "wallctl", lipgloss.Color("12"), wallStatus, nil},
 }
 
-var dashboardCards = hideUninstalled(filterCards(allDashboardCards, loadCardIDs()), "healthctl", "investctl", "invoicectl", "receiptctl", "rolodexctl", "postctl")
+var dashboardCards = hideUninstalled(filterCards(allDashboardCards, loadCardIDs()), "healthctl", "investctl", "invoicectl", "receiptctl", "rolodexctl", "postctl", "wallctl")
 
 // hideUninstalled drops the named tools' cards when their binary is missing —
 // these two are private-data tools most setups won't have.
@@ -514,9 +515,13 @@ func (m dashboardModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.MouseWheelMsg: // scroll the body when it is taller than the terminal
 		if !m.showAgenda && !m.showSettings && !m.showHelp && !m.showDrill {
-			d := 3
-			if msg.Button == tea.MouseWheelUp {
-				d = -3
+			// one line per event (a trackpad sends plenty); sideways swipes don't scroll
+			d := 0
+			switch msg.Button {
+			case tea.MouseWheelDown:
+				d = 1
+			case tea.MouseWheelUp:
+				d = -1
 			}
 			m.scroll = min(max(m.effScroll()+d, 0), m.maxScroll())
 		}
@@ -1242,7 +1247,7 @@ func (m dashboardModel) renderHelpPopup() string {
 		Section("Navigate").
 		Row("↑↓←→ / hjkl", "move between cards").
 		Row("PgUp / PgDn / wheel", "scroll when the terminal is small").
-		Row("1-9, 0, i, e, w, c, p", "open that tool (0 = investctl, i = invoicectl, e = receiptctl, w = budgetctl balances, c = rolodexctl, p = postctl)").
+		Row("1-9, 0, i, e, w, c, p, v", "open that tool (0 = investctl, i = invoicectl, e = receiptctl, w = budgetctl balances, c = rolodexctl, p = postctl, v = wallctl)").
 		Row("enter", "open the selected tool").
 		Row("d / space", "peek: list the card's items without leaving").
 		Row("click / double-click", "select / open a card; click Today for the agenda").
