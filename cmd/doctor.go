@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	coreconfig "github.com/aeon022/missionctl-core/config"
 	"github.com/spf13/cobra"
 )
 
@@ -208,6 +209,11 @@ var toolDB = map[string]string{
 // own source, not just this repo's env var usage.
 func resolvedToolDBPath(tool string) string {
 	defaultPath := toolDB[tool]
+	if tool == "budgetctl" {
+		if path := budgetctlProfileDB(); path != "" {
+			return path
+		}
+	}
 	if dir := os.Getenv(strings.ToUpper(tool) + "_DATA_DIR"); dir != "" {
 		return filepath.Join(expandHome(dir), filepath.Base(defaultPath))
 	}
@@ -411,4 +417,23 @@ func checkDaemons(checkMark, crossMark, dashMark string, nameStyle, pathStyle li
 			fmt.Fprintf(cliOut, "  %s %s  scheduled, last run OK\n", nameStyle.Render(d.tool), checkMark)
 		}
 	}
+}
+
+// budgetctlProfileDB is the database of budgetctl's active profile, or "" without one. It mirrors
+// budgetctl/internal/config (DBPath, ProfileDir): a profile wins over BUDGETCTL_DATA_DIR. Unlike
+// there, nothing is created on the way.
+func budgetctlProfileDB() string {
+	settings := coreconfig.NewStore("budgetctl")
+	settings.SetEnvPrefix("BUDGETCTL")
+	settings.AddPath("$HOME/.config/budgetctl")
+	_ = settings.Read()
+	name := settings.GetString("active_profile")
+	if name == "" {
+		return ""
+	}
+	dir := settings.GetString("profiles." + name + ".data_dir")
+	if dir == "" {
+		dir = "~/.local/share/budgetctl/profiles/" + name
+	}
+	return filepath.Join(expandHome(dir), "budget.db")
 }
